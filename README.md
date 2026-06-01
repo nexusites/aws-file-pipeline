@@ -58,3 +58,4 @@ S3, Lambda, DynamoDB, CloudWatch, IAM, SAM
 ## Author
 
 Riccardo Lotronto - https://github.com/nexusites
+
