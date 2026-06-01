@@ -1,0 +1,79 @@
+﻿AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Event-driven file upload pipeline - S3 triggers Lambda, which extracts
+  metadata and stores it in DynamoDB. Stays within AWS Free Tier.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    MemorySize: 128
+    Timeout: 30
+
+Resources:
+
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "file-pipeline-uploads-${AWS::AccountId}-${Stage}"
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldUploads
+            Status: Enabled
+            ExpirationInDays: 30
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  MetadataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "file-pipeline-metadata-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: file_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: file_key
+          KeyType: HASH
+
+  FileProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "file-pipeline-processor-${Stage}"
+      CodeUri: ../src/
+      Handler: handler.lambda_handler
+      Description: "Processes uploaded files and stores metadata in DynamoDB"
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref MetadataTable
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Sub "file-pipeline-uploads-${AWS::AccountId}-${Stage}"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MetadataTable
+      Events:
+        Upload:
+          Type: S3
+          Properties:
+            Bucket: !Ref UploadBucket
+            Events: s3:ObjectCreated:*
+
+Outputs:
+  BucketName:
+    Description: "Upload to this bucket to trigger the pipeline"
+    Value: !Ref UploadBucket
+  TableName:
+    Description: "DynamoDB table storing file metadata"
+    Value: !Ref MetadataTable
+  FunctionArn:
+    Description: "Processing Lambda ARN"
+    Value: !GetAtt FileProcessorFunction.Arn
